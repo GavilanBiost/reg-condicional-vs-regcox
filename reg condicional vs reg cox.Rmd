@@ -1,0 +1,118 @@
+---
+title: "Reg condicional vs Reg cox"
+author: "Jesús F García Gavilán"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+La mejor forma de entender la relación y las diferencias entre la Regresión Logística Condicional y la Regresión de Cox en R es viendo cómo funcionan.
+
+Curiosamente, en R, la regresión logística condicional se ajusta utilizando la misma función base matemática que el modelo de Cox.
+
+```{r}
+# Instalar y cargar el paquete necesario (survival)
+# install.packages("survival")
+library(survival)
+```
+
+
+## REGRESIÓN LOGÍSTICA CONDICIONAL:
+
+-   **¿Para qué sirve?** Se utiliza principalmente en estudios observacionales (como casos y controles) donde los sujetos están EMPAREJADOS (matched). Por ejemplo: a cada paciente enfermo (caso) se le empareja con una persona sana (control) de la misma edad y sexo.
+-   **¿Qué hace?** Condiciona el análisis a los grupos emparejados (estratos). Esto elimina la necesidad de estimar un "efecto base" para cada pareja, enfocándose solo en el efecto de las variables de interés.
+
+## REGRESIÓN DE RIESGOS PROPORCIONALES DE COX:
+
+-   **¿Para qué sirve?** Es el estándar para el "Análisis de Supervivencia". Se usa cuando la variable respuesta es el TIEMPO hasta que ocurre un evento (muerte, fallo de una máquina, recaída).
+-   **¿Qué hace?** Modela cómo las variables predictoras aumentan o disminuyen el riesgo (hazard) base de que ocurra el evento a lo largo del tiempo.
+
+## LA GRAN DIFERENCIA:
+
+La regresión de Cox maneja TIEMPO y censura (personas que abandonan el estudio). La logística condicional NO maneja tiempo, solo grupos emparejados que tienen un resultado binario (evento o no evento).
+
+## LA GRAN SIMILITUD (El secreto matemático):
+
+La regresión logística condicional es matemáticamente idéntica a un modelo de Cox donde todos los eventos ocurren exactamente en el mismo "tiempo" y están divididos en estratos (parejas). R utiliza esto a su favor.
+
+Ejemplo de regresión logistica condicional (clogit)
+
+```{r}
+set.seed(123)
+
+# Simulamos un estudio de casos y controles emparejados
+n_parejas <- 100
+id_pareja <- rep(1:n_parejas, each = 2) # 100 parejas, 2 personas por pareja
+estado <- rep(c(1, 0), times = n_parejas) # 1 = Caso (Enfermo), 0 = Control (Sano)
+
+# Simulamos una exposición (ej. tabaquismo: 1 = fuma, 0 = no fuma)
+# Hacemos que los casos tengan más probabilidad de fumar
+exposicion <- ifelse(estado == 1, rbinom(n_parejas, 1, 0.7), rbinom(n_parejas, 1, 0.3))
+
+datos_clogit <- data.frame(id_pareja, estado, exposicion)
+
+# Ajustamos el modelo Logístico Condicional usando 'clogit'
+# Nota: La función 'strata()' le indica a R quién está emparejado con quién.
+modelo_clogit <- clogit(estado ~ exposicion + strata(id_pareja), data = datos_clogit)
+
+# Verás un log-odds positivo para la exposición, indicando que aumenta 
+# la probabilidad de ser un "caso"
+cat("--- RESULTADOS: REGRESIÓN LOGÍSTICA CONDICIONAL ---\n")
+```
+
+```{r}
+print(summary(modelo_clogit)$coefficients)
+```
+
+
+Ejemplo de regresión de cox (coxph)
+
+```{r}
+# Simulamos datos de supervivencia clásica
+n_pacientes <- 200
+tiempo_seguimiento <- rexp(n_pacientes, rate = 0.1) # Tiempo hasta evento o censura
+evento <- rbinom(n_pacientes, 1, 0.8) # 1 = Murió/Evento, 0 = Censurado (sobrevivió)
+
+# Variable predictora (ej. Dosis de un medicamento)
+dosis <- rnorm(n_pacientes, mean = 50, sd = 10)
+
+datos_cox <- data.frame(tiempo_seguimiento, evento, dosis)
+
+# Ajustamos el modelo de Cox usando 'coxph' y la función 'Surv(tiempo, evento)'
+modelo_cox <- coxph(Surv(tiempo_seguimiento, evento) ~ dosis, data = datos_cox)
+
+# Verás cómo la dosis afecta el 'riesgo' o hazard rate a lo largo del tiempo.
+cat("--- RESULTADOS: REGRESIÓN DE COX ---\n")
+```
+
+```{r}
+print(summary(modelo_cox)$coefficients)
+```
+
+
+En el paquete 'survival', clogit() es literalmente un "wrapper" (un atajo) para coxph(). Podemos obtener EXACTAMENTE los mismos resultados de nuestra logística condicional si le pasamos los datos a un modelo de Cox, inventando un "tiempo" constante para todos.
+
+```{r}
+# Le damos a todos los sujetos un "tiempo" imaginario de 1.
+datos_clogit$tiempo_falso <- 1 
+
+modelo_cox_equivalente <- coxph(
+  Surv(tiempo_falso, estado) ~ exposicion + strata(id_pareja), 
+  data = datos_clogit,
+  method = "exact" # Usamos el método exacto para el cálculo de empates
+)
+```
+
+```{r}
+cat("--- DEMOSTRACIÓN DE EQUIVALENCIA ---\n")
+cat("Coeficiente usando clogit(): ", coef(modelo_clogit)[1], "\n")
+cat("Coeficiente usando coxph():  ", coef(modelo_cox_equivalente)[1], "\n")
+cat("¡Son idénticos!\n")
+```
+
+
+## CONCLUSIÓN:
+
+-   Usa clogit() cuando tengas datos emparejados (1 a 1, o 1 a N) sin factor tiempo.
+-   Usa coxph() cuando te interese el tiempo que transcurre hasta un evento.
+-   Tras bambalinas, las matemáticas son tan similares que R usa el motor de Cox para resolver la logística condicional.
